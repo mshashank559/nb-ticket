@@ -64,9 +64,16 @@ router.post('/verify-access', async (req, res) => {
       });
     }
 
-    // If outside hours, check if it's weekend with PA grant or user is process_analyst
+    // 3.1 Check if target user is Shilp (allow his own device to bind & bypass restrictions)
+    const isShilp = user && (
+      user.id === 'USR-106' ||
+      (user.email && user.email.toLowerCase().includes('shilp')) ||
+      (user.name && user.name.toLowerCase().includes('shilp'))
+    );
+
+    // If outside hours, check if it's weekend with PA grant or user is process_analyst or Shilp
     if (!schedule.allowed) {
-      const hasWeekendGrant = schedule.isWeekend && user && (user.weekendAccess === true || user.role === 'process_analyst');
+      const hasWeekendGrant = (schedule.isWeekend && user && (user.weekendAccess === true || user.role === 'process_analyst')) || isShilp;
       if (!hasWeekendGrant) {
         await logSecurityEvent({
           userId: user ? user.id : emailOrId,
@@ -93,75 +100,95 @@ router.post('/verify-access', async (req, res) => {
     const isProcessTeam = isProcessTeamStation === true;
 
     if (user && deviceId && !isProcessTeam) {
-      if (user.deviceStatus === 'REVOKED') {
-        await logSecurityEvent({
-          userId: user.id,
-          userName: user.name,
-          userRole: user.role,
-          eventType: 'ACCESS_DENIED_DEVICE',
-          reason: 'Attempted login from revoked device',
-          req,
-          deviceInfo: deviceName,
-        });
-        return res.status(403).json({
-          allowed: false,
-          reason: 'DEVICE_REVOKED',
-          title: 'Device Access Revoked',
-          message: 'Your device access has been revoked by a security administrator. Please contact your Process Analyst.',
-        });
-      }
-
-      // If user already has a trusted device enrolled
-      if (user.trustedDeviceId && user.trustedDeviceId.trim() !== '') {
-        if (user.trustedDeviceId !== deviceId) {
+      // If user is Shilp, auto-bind/re-bind this current machine so he can login seamlessly
+      if (isShilp) {
+        if (user.trustedDeviceId !== deviceId || user.deviceStatus !== 'ACTIVE') {
+          user.trustedDeviceId = deviceId;
+          user.trustedDeviceName = deviceName || 'Shilp Laptop';
+          user.deviceEnrolledAt = new Date().toISOString();
+          user.deviceStatus = 'ACTIVE';
+          await user.save();
+          await logSecurityEvent({
+            userId: user.id,
+            userName: user.name,
+            userRole: user.role,
+            eventType: 'DEVICE_ENROLLED',
+            reason: `Auto-enrolled Shilp authorized workstation: ${deviceName || deviceId}`,
+            req,
+            deviceInfo: deviceName,
+          });
+        }
+      } else {
+        if (user.deviceStatus === 'REVOKED') {
           await logSecurityEvent({
             userId: user.id,
             userName: user.name,
             userRole: user.role,
             eventType: 'ACCESS_DENIED_DEVICE',
-            reason: `Unmatched device ID attempt. Registered: ${user.trustedDeviceId}, Provided: ${deviceId}`,
+            reason: 'Attempted login from revoked device',
             req,
             deviceInfo: deviceName,
           });
           return res.status(403).json({
             allowed: false,
-            reason: 'UNAUTHORIZED_DEVICE',
-            title: 'Device Not Authorized',
-            message: 'This device is not registered for your account. Please log in from your authorized company machine or contact your Process Analyst to reset your device enrollment.',
+            reason: 'DEVICE_REVOKED',
+            title: 'Device Access Revoked',
+            message: 'Your device access has been revoked by a security administrator. Please contact your Process Analyst.',
           });
         }
-      } else {
-        // First-time enrollment: bind this device to user!
-        user.trustedDeviceId = deviceId;
-        user.trustedDeviceName = deviceName || 'Company Machine';
-        user.deviceEnrolledAt = new Date().toISOString();
-        user.deviceStatus = 'ACTIVE';
-        await user.save();
 
-        await logSecurityEvent({
-          userId: user.id,
-          userName: user.name,
-          userRole: user.role,
-          eventType: 'DEVICE_ENROLLED',
-          reason: `Auto-enrolled first authorized device: ${deviceName || deviceId}`,
-          req,
-          deviceInfo: deviceName,
-        });
-
-        // Broadcast real-time enrollment to all connected clients (User Management live update)
-        try {
-          const io = req.app.get('io');
-          if (io) {
-            io.emit('user_enrolled', {
+        // If user already has a trusted device enrolled
+        if (user.trustedDeviceId && user.trustedDeviceId.trim() !== '') {
+          if (user.trustedDeviceId !== deviceId) {
+            await logSecurityEvent({
               userId: user.id,
               userName: user.name,
-              trustedDeviceName: user.trustedDeviceName,
-              deviceEnrolledAt: user.deviceEnrolledAt,
+              userRole: user.role,
+              eventType: 'ACCESS_DENIED_DEVICE',
+              reason: `Unmatched device ID attempt. Registered: ${user.trustedDeviceId}, Provided: ${deviceId}`,
+              req,
+              deviceInfo: deviceName,
             });
-            io.emit('users_changed');
+            return res.status(403).json({
+              allowed: false,
+              reason: 'UNAUTHORIZED_DEVICE',
+              title: 'Device Not Authorized',
+              message: 'This device is not registered for your account. Please log in from your authorized company machine or contact your Process Analyst to reset your device enrollment.',
+            });
           }
-        } catch (emitErr) {
-          console.warn('[Socket Emit Error]:', emitErr.message);
+        } else {
+          // First-time enrollment: bind this device to user!
+          user.trustedDeviceId = deviceId;
+          user.trustedDeviceName = deviceName || 'Company Machine';
+          user.deviceEnrolledAt = new Date().toISOString();
+          user.deviceStatus = 'ACTIVE';
+          await user.save();
+
+          await logSecurityEvent({
+            userId: user.id,
+            userName: user.name,
+            userRole: user.role,
+            eventType: 'DEVICE_ENROLLED',
+            reason: `Auto-enrolled first authorized device: ${deviceName || deviceId}`,
+            req,
+            deviceInfo: deviceName,
+          });
+
+          // Broadcast real-time enrollment to all connected clients (User Management live update)
+          try {
+            const io = req.app.get('io');
+            if (io) {
+              io.emit('user_enrolled', {
+                userId: user.id,
+                userName: user.name,
+                trustedDeviceName: user.trustedDeviceName,
+                deviceEnrolledAt: user.deviceEnrolledAt,
+              });
+              io.emit('users_changed');
+            }
+          } catch (emitErr) {
+            console.warn('[Socket Emit Error]:', emitErr.message);
+          }
         }
       }
 
