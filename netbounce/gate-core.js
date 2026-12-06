@@ -79,9 +79,9 @@ export function buildBlockedPage(hostname) {
     <li>Checking the proxy and the firewall</li>
   </ul>
   <div class="code">ERR_CONNECTION_REFUSED</div>
-  <button type="button" onclick="var d=document.getElementById('nb-details'); d.classList.toggle('open');">Details</button>
+  <button type="button" onclick="var d=document.getElementById('blocked-details'); d.classList.toggle('open');">Details</button>
   <button type="button" onclick="location.reload()">Reload</button>
-  <div class="details" id="nb-details">ERR_CONNECTION_REFUSED &mdash; The server at ${host} refused the connection.</div>
+  <div class="details" id="blocked-details">ERR_CONNECTION_REFUSED &mdash; The server at ${host} refused the connection.</div>
 </div>
 </body>
 </html>`;
