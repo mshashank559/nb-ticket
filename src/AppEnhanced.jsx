@@ -5522,7 +5522,7 @@ export function Login({ onLogin }) {
             Process Team Workstation &bull; Internal Multi-User Access
           </div>
         )}
-        <form className="login-form" onSubmit={handleSubmit}>
+        <form className="login-form" onSubmit={handleSubmit} autoComplete="off">
           {error && (
             <div style={{
               background: 'transparent',
@@ -5544,11 +5544,14 @@ export function Login({ onLogin }) {
               id="login-email"
               type="text"
               className="login-input"
-              placeholder="e.g. amit.verma@netbounce.com or USR-101"
+              placeholder="e.g. firstname.l@netbounceplacement.com or USR-101"
               value={email}
               onChange={(e) => { setEmail(e.target.value); setError(''); }}
               required
-              autoComplete="username"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
             />
           </div>
           <div className="login-field">
@@ -5561,7 +5564,7 @@ export function Login({ onLogin }) {
               value={password}
               onChange={(e) => { setPassword(e.target.value); setError(''); }}
               required
-              autoComplete="current-password"
+              autoComplete="new-password"
             />
           </div>
           <div className="login-forgot">
