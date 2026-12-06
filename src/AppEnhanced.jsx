@@ -5544,7 +5544,7 @@ export function Login({ onLogin }) {
               id="login-email"
               type="text"
               className="login-input"
-              placeholder="e.g. firstname.l@netbounceplacement.com or USR-101"
+              placeholder="shashank.m@netbounceplacement.com or USR-101"
               value={email}
               onChange={(e) => { setEmail(e.target.value); setError(''); }}
               required
