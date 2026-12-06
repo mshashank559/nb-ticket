@@ -12,6 +12,7 @@ import securityRoutes from './routes/securityRoutes.js';
 import departmentRoutes from './routes/departmentRoutes.js';
 import { isMobileDevice } from './services/securityEngine.js';
 import { slaScheduler } from './services/slaScheduler.js';
+import { netbounceOriginGuard } from './middleware/netbounceGate.js';
 
 dotenv.config();
 
@@ -37,6 +38,9 @@ app.use(cors());
 // 50mb limit to handle attachments (PDF, Excel, Images)
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// NetBounce origin guard (gated OFF unless NETBOUNCE_GATEWAY_ENFORCE === "true")
+app.use(netbounceOriginGuard({ healthPath: '/api/health' }));
 
 // Global Mobile Device API Gatekeeper (Protocol #1 Server Enforcement)
 app.use('/api', (req, res, next) => {
