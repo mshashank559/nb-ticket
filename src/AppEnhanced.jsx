@@ -3589,6 +3589,9 @@ export function CreateTicket({ role, currentUser, departments = [], onCreateTick
   const [description, setDescription] = useState('');
   // attachedFiles: array of { name, type, size, dataUrl }
   const [attachedFiles, setAttachedFiles] = useState([]);
+  const [readingFiles, setReadingFiles] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [created, setCreated] = useState(false);
   const fileInputRef = useRef(null);
 
@@ -3606,6 +3609,7 @@ export function CreateTicket({ role, currentUser, departments = [], onCreateTick
   const handleFileChange = (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+    setReadingFiles((c) => c + files.length);
     files.forEach((file) => {
       const reader = new FileReader();
       reader.onload = (ev) => {
@@ -3613,6 +3617,10 @@ export function CreateTicket({ role, currentUser, departments = [], onCreateTick
           ...prev,
           { name: file.name, type: file.type, size: file.size, dataUrl: ev.target.result },
         ]);
+        setReadingFiles((c) => Math.max(0, c - 1));
+      };
+      reader.onerror = () => {
+        setReadingFiles((c) => Math.max(0, c - 1));
       };
       reader.readAsDataURL(file);
     });
@@ -3624,8 +3632,14 @@ export function CreateTicket({ role, currentUser, departments = [], onCreateTick
     setAttachedFiles((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting || created) return;
+    if (readingFiles > 0) {
+      alert('Please wait a moment while your attachment finishes loading.');
+      return;
+    }
+    setSubmitError('');
 
     const isSales = formType === 'sales' && !isLeadOrBdUser;
 
@@ -3704,12 +3718,18 @@ export function CreateTicket({ role, currentUser, departments = [], onCreateTick
       attachments: attachedFiles,
     };
 
-    setCreated(true);
-    onCreateTicket(newTicketPayload);
-
-    setTimeout(() => {
-      navigate('/tickets');
-    }, 700);
+    try {
+      setSubmitting(true);
+      await onCreateTicket(newTicketPayload);
+      setSubmitting(false);
+      setCreated(true);
+      setTimeout(() => {
+        navigate('/tickets');
+      }, 500);
+    } catch (err) {
+      setSubmitting(false);
+      setSubmitError(err?.message || 'Failed to create ticket. Please try again.');
+    }
   };
 
   return (
@@ -4059,13 +4079,36 @@ export function CreateTicket({ role, currentUser, departments = [], onCreateTick
           </div>
         </div>
 
+        {submitError && (
+          <div style={{
+            padding: '12px 16px',
+            borderRadius: '8px',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#b91c1c',
+            fontSize: '13px',
+            fontWeight: 600,
+            marginBottom: '14px',
+          }}>
+            {submitError}
+          </div>
+        )}
+
         <div className="form-actions">
           <Button
             type="submit"
             icon={created ? ShieldCheck : Plus}
-            disabled={created}
+            disabled={created || submitting || readingFiles > 0}
           >
-            {created ? 'Ticket Submitted to PA' : formType === 'sales' ? 'Create Sales Ticket' : 'Create Marketing Ticket'}
+            {readingFiles > 0
+              ? 'Loading Attachment...'
+              : submitting
+              ? 'Creating Ticket...'
+              : created
+              ? 'Ticket Submitted to PA'
+              : formType === 'sales'
+              ? 'Create Sales Ticket'
+              : 'Create Marketing Ticket'}
           </Button>
         </div>
       </form>

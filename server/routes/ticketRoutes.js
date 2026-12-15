@@ -1062,6 +1062,82 @@ const handleReplyMessage = async (req, res) => {
 router.patch('/:id/reply', handleReplyMessage);
 router.post('/:id/messages', handleReplyMessage);
 
+// In-memory store for chunked attachment uploads (auto-cleaned after 10 minutes)
+const attachmentChunkStore = new Map();
+
+// POST /api/tickets/:id/attachments/chunk - Upload large PDF/file attachments in safe chunks
+router.post('/:id/attachments/chunk', async (req, res) => {
+  try {
+    const { uploadId, name, type, size, chunkIndex, totalChunks, data } = req.body || {};
+    if (!uploadId || chunkIndex === undefined || !totalChunks || typeof data !== 'string') {
+      return res.status(400).json({ error: 'Invalid attachment chunk payload' });
+    }
+
+    const now = Date.now();
+    for (const [key, entry] of attachmentChunkStore.entries()) {
+      if (now - entry.createdAt > 10 * 60 * 1000) {
+        attachmentChunkStore.delete(key);
+      }
+    }
+
+    const storeKey = `${req.params.id}:${uploadId}`;
+    let entry = attachmentChunkStore.get(storeKey);
+    if (!entry) {
+      entry = {
+        chunks: new Array(Number(totalChunks)),
+        received: 0,
+        name: name || 'attachment',
+        type: type || 'application/octet-stream',
+        size: Number(size) || 0,
+        totalChunks: Number(totalChunks),
+        createdAt: now,
+      };
+      attachmentChunkStore.set(storeKey, entry);
+    }
+
+    const idx = Number(chunkIndex);
+    if (idx < 0 || idx >= entry.totalChunks) {
+      return res.status(400).json({ error: 'Invalid chunkIndex' });
+    }
+
+    if (entry.chunks[idx] === undefined) {
+      entry.received += 1;
+    }
+    entry.chunks[idx] = data;
+
+    if (entry.received < entry.totalChunks) {
+      return res.json({ completed: false, received: entry.received, totalChunks: entry.totalChunks });
+    }
+
+    const fullDataUrl = entry.chunks.join('');
+    attachmentChunkStore.delete(storeKey);
+
+    const attachmentObj = {
+      name: entry.name,
+      type: entry.type,
+      size: entry.size,
+      dataUrl: fullDataUrl,
+      uploadedAt: new Date().toISOString(),
+    };
+
+    const updated = await Ticket.findOneAndUpdate(
+      { id: req.params.id },
+      { $push: { attachments: attachmentObj } },
+      { new: true }
+    );
+
+    if (!updated) {
+      return res.status(404).json({ error: 'Ticket not found' });
+    }
+
+    broadcastTicketEvent(req, 'ticket_updated', updated);
+    res.json({ completed: true, ticket: updated });
+  } catch (error) {
+    console.error('Error uploading attachment chunk:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // DELETE /api/tickets/clear-all - Reset tickets (Clean slate)
 router.delete('/clear-all', async (req, res) => {
   try {

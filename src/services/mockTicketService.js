@@ -559,6 +559,10 @@ export const ticketApi = {
     const isDirectlyAssigned = targetAssignee && targetAssignee !== 'Unassigned';
     const targetAssigneeRole = payload.assigneeRole || (isDirectlyAssigned ? (payload.team === 'Sales' || payload.creatorRole === 'sales_tl' ? 'marketing_tl' : 'sales_tl') : null);
 
+    const allAttachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+    const attachmentsJsonSize = JSON.stringify(allAttachments).length;
+    const useChunkedUpload = attachmentsJsonSize > 350 * 1024;
+
     // Do NOT send string createdAt - let MongoDB/Mongoose set createdAt as Date
     const newTicket = {
       ...payload,
@@ -575,7 +579,7 @@ export const ticketApi = {
       slaState: isDirectlyAssigned ? "healthy" : "unassigned",
       created: timeStr,
       createdTimestamp: Date.now(),
-      attachments: payload.attachments || [],
+      attachments: useChunkedUpload ? [] : allAttachments,
       thread: [
         {
           id: `msg-${Date.now()}`,
@@ -598,9 +602,65 @@ export const ticketApi = {
         }
       ]
     };
-    
-    const savedBackend = await syncToBackend('POST', '', newTicket);
-    const finalTicket = savedBackend || newTicket;
+
+    let savedBackend = null;
+    try {
+      const res = await fetch(apiUrl('/api/tickets'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newTicket),
+      });
+      if (!res.ok) {
+        let errMsg = `Failed to create ticket (${res.status})`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) errMsg = errJson.error;
+          else if (errJson?.message) errMsg = errJson.message;
+        } catch (e) {}
+        throw new Error(errMsg);
+      }
+      savedBackend = await res.json();
+    } catch (e) {
+      throw e;
+    }
+
+    let finalTicket = savedBackend || newTicket;
+
+    if (useChunkedUpload && savedBackend?.id && allAttachments.length > 0) {
+      const CHUNK_SIZE = 300 * 1024; // 300KB chunks safely pass Nginx (1MB) & Vercel (4.5MB) limits
+      for (let i = 0; i < allAttachments.length; i++) {
+        const file = allAttachments[i];
+        const dataStr = file?.dataUrl || file?.data || '';
+        if (!dataStr) continue;
+        const totalChunks = Math.max(1, Math.ceil(dataStr.length / CHUNK_SIZE));
+        const uploadId = `att-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 7)}`;
+
+        for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+          const chunkData = dataStr.slice(chunkIdx * CHUNK_SIZE, (chunkIdx + 1) * CHUNK_SIZE);
+          const chunkRes = await fetch(apiUrl(`/api/tickets/${savedBackend.id}/attachments/chunk`), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              uploadId,
+              name: file.name || 'attachment',
+              type: file.type || 'application/octet-stream',
+              size: file.size || 0,
+              chunkIndex: chunkIdx,
+              totalChunks,
+              data: chunkData,
+            }),
+          });
+          if (!chunkRes.ok) {
+            throw new Error(`Ticket #${savedBackend.id} created, but failed to upload attachment "${file.name}" (${chunkRes.status}).`);
+          }
+          const chunkJson = await chunkRes.json();
+          if (chunkJson?.completed && chunkJson.ticket) {
+            finalTicket = chunkJson.ticket;
+          }
+        }
+      }
+    }
+
     const updated = [finalTicket, ...list.filter(t => t.id !== finalTicket.id)];
     saveStoredTickets(updated);
     return finalTicket;
