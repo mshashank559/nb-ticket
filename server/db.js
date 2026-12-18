@@ -2,8 +2,12 @@ import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import dns from 'dns';
 
-// Fix Node SRV resolution on Windows
-dns.setServers(['8.8.8.8', '8.8.4.4']);
+// Fix Node SRV resolution on Windows only.
+// On Linux (EC2) forcing external DNS servers causes intermittent
+// "buffering timed out" flakes -- rely on the VPC resolver there.
+if (process.platform === 'win32') {
+  dns.setServers(['8.8.8.8', '8.8.4.4']);
+}
 
 dotenv.config();
 
