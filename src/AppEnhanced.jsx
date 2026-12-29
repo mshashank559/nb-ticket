@@ -5454,15 +5454,22 @@ export function Login({ onLogin }) {
         isProcessTeamStation: isStation,
       });
 
-      if (!secRes.ok || (secRes.data && secRes.data.allowed === false)) {
+      const secInfo = secRes.data || {};
+      if (secInfo.allowed === false) {
+        // Genuine policy decision returned by the security gate
         setLoading(false);
-        const secInfo = secRes.data || {};
         setSecurityBlock({
           blocked: true,
           reason: secInfo.reason || 'OUTSIDE_WORKING_HOURS',
           title: secInfo.title || 'Access Restricted',
           message: secInfo.message || 'Access is currently restricted by security policy.',
         });
+        return;
+      }
+      if (!secRes.ok) {
+        // Server error (5xx/network) is NOT a security block — never lock users out for this
+        setLoading(false);
+        setError('Server is temporarily unavailable right now. Please try again in a moment.');
         return;
       }
 

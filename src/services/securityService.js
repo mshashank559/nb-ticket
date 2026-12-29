@@ -279,7 +279,8 @@ export const securityApi = {
       const data = await res.json();
       return { status: res.status, ok: res.ok, data };
     } catch (e) {
-      return { status: 500, ok: false, data: { allowed: true } };
+      // Network failure / unreachable server — NOT a policy decision.
+      return { status: 0, ok: false, data: {} };
     }
   },
 
